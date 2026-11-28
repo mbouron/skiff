@@ -1260,6 +1260,14 @@ static __attribute__((noinline)) void uac_render_start(void)   /* audio ISR, bef
 }
 
 #if FELUCCA_UAC_48K
+/* The AC79 can corrupt registers when 32x32->64-bit multiplies are mixed with
+ * 16-bit loads. Keep this function noinline to isolate the multiply from the
+ * resampler's loads.
+ * See https://github.com/hugelton/felucca-bsp/issues/16 */
+static __attribute__((noinline)) int64_t uac_mac48(int64_t a, int32_t t, int32_t x)
+{
+    return a + (int64_t)t * x;
+}
 /* 44.1 -> 48 kHz (x 160 / 147), one block: each input frame enters the history, then the 1 or 2 output
  * frames whose newest input it is: phase ph, the window of UAC_FIR_N frames ending at it, the taps of
  * phase ph (or of 159 - ph backwards: the prototype is symmetric), Q15 ((Skiff 2.0) was Q30) into
@@ -1287,15 +1295,15 @@ static __attribute__((noinline)) void uac_tap48(const int32_t *out, const uint8_
                 const int16_t *c = UAC_FIR[ph];
                 for (j = UAC_FIR_N; j; j--, x++) {
                     int32_t t = *c++;
-                    al += (int64_t)t * x[0];
-                    ar += (int64_t)t * x[2u * RS_H];
+                    al = uac_mac48(al, t, x[0]);
+                    ar = uac_mac48(ar, t, x[2u * RS_H]);
                 }
             } else {
                 const int16_t *c = &UAC_FIR[UAC_FIR_L - 1u - ph][UAC_FIR_N - 1u];
                 for (j = UAC_FIR_N; j; j--, x++) {
                     int32_t t = *c--;
-                    al += (int64_t)t * x[0];
-                    ar += (int64_t)t * x[2u * RS_H];
+                    al = uac_mac48(al, t, x[0]);
+                    ar = uac_mac48(ar, t, x[2u * RS_H]);
                 }
             }
             yl = uac_s16((int32_t)((al + (1 << (UAC_FIR_Q - 1))) >> UAC_FIR_Q));
